@@ -1,6 +1,6 @@
 # Custom mcMMO Anvils
 
-This plugin adds an Iron Repair Anvil and a Gold Salvage Anvil to Paper 26.3 with mcMMO 2.3.002.
+This plugin adds the mcMMO Repair Anvil and mcMMO Salvage Anvil to Paper 26.3 with mcMMO 2.3.002.
 Both recipes use three ingots across the top, one block in the center, and three blocks across the bottom. Use iron for Repair and gold for Salvage. Each recipe costs 39 ingots' worth of metal.
 
 Place a station on a solid surface and right-click it with an eligible item while in Survival mode.

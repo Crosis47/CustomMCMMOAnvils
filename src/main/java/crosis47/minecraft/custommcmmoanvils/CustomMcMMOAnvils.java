@@ -71,7 +71,7 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
                 && salvageMaterial != configuredMaterial;
         if (!salvageConfigured) {
             getLogger().warning("Set Skills.Salvage.Anvil_Material in mcMMO config.yml to a distinct item-only "
-                    + "material such as BLAZE_ROD, then restart to enable the Gold Salvage Anvil.");
+                    + "material such as BLAZE_ROD, then restart to enable the mcMMO Salvage Anvil.");
         }
         anvilIntegration = new AnvilIntegration(mcmmo);
         for (var type : ANVIL_TYPES) {

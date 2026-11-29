@@ -9,8 +9,8 @@ import org.bukkit.inventory.ShapedRecipe;
 import org.bukkit.persistence.PersistentDataType;
 
 enum AnvilType {
-    REPAIR("repair", "Iron Repair Anvil", PrimarySkillType.REPAIR, Material.IRON_INGOT, Material.IRON_BLOCK),
-    SALVAGE("salvage", "Gold Salvage Anvil", PrimarySkillType.SALVAGE, Material.GOLD_INGOT, Material.GOLD_BLOCK);
+    REPAIR("repair", "mcMMO Repair Anvil", PrimarySkillType.REPAIR, Material.IRON_INGOT, Material.IRON_BLOCK),
+    SALVAGE("salvage", "mcMMO Salvage Anvil", PrimarySkillType.SALVAGE, Material.GOLD_INGOT, Material.GOLD_BLOCK);
 
     private final String name;
     private final PrimarySkillType skill;
