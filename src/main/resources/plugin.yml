@@ -1,0 +1,6 @@
+name: CustomMCMMOAnvils
+version: '${project.version}'
+main: crosis47.minecraft.custommcmmoanvils.CustomMcMMOAnvils
+api-version: '26.3'
+depend: [mcMMO]
+softdepend: [PaperMCPackHoster, Geyser-Spigot, floodgate]

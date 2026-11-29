@@ -1,0 +1,15 @@
+java:
+  # These settings apply to standalone delivery. PaperMCPackHoster takes over
+  # automatically when it is serving this plugin's exported Java pack.
+  enabled: true
+  required: true
+  # Leave blank to use the hostname Java players connect to.
+  url: ''
+  # Embedded HTTP defaults to 31650 without a URL and is off with a URL.
+  # port: 31650
+  # bind-address: '127.0.0.1'
+  # ZIP files or unpacked Java packs, relative to the server's plugins folder.
+  # A combined pack is rebuilt on startup after other plugins export their packs.
+  additional-packs: []
+  # To include Block Nexus, set java.enabled to false in its own resource-packs.yml
+  # and add BlockNexus/resource-packs/block-nexus-java.zip to this list.
