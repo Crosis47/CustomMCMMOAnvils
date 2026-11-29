@@ -18,6 +18,12 @@ Right-click again when mcMMO asks for confirmation.
 The plugin exports the ZIP to `plugins/CustomMCMMOAnvils/resource-packs/custom-mcmmo-anvils-resource-pack.zip`.
 PaperMCPackHoster discovers that ZIP and handles the join offer automatically. Its configuration controls the port and whether the pack is required. Add extra packs to `plugins/PaperMCPackHoster/packs/` when using it.
 
+### Bedrock Edition through Geyser
+
+The JAR also includes a Bedrock resource pack for the iron Repair and gold Salvage anvils. With Geyser-Spigot 2.12.1 on the same Paper server, keep `gameplay.enable-custom-content` enabled in Geyser's config and restart. Geyser registers the two items, serves the pack on join, and renders the placed models, including stations placed before this update.
+
+The standalone pack is built as `target/custom-mcmmo-anvils-bedrock.mcpack` and exported to `plugins/CustomMCMMOAnvils/resource-packs/custom-mcmmo-anvils-bedrock.mcpack`. The mappings are registered by the plugin on the same server as Geyser. A separate Geyser proxy does not receive those registrations from the pack file.
+
 ### Standalone delivery
 
 When no PaperMCPackHoster is installed, or a current host cannot serve the export, Custom mcMMO Anvils uses its standalone settings.

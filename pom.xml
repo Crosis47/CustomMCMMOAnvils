@@ -12,6 +12,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <paper.version>26.3.build.222-stable</paper.version>
         <mcmmo.version>2.3.002</mcmmo.version>
+        <geyser.version>2.12.1-SNAPSHOT</geyser.version>
     </properties>
 
     <repositories>
@@ -23,9 +24,19 @@
             <id>mcmmo</id>
             <url>https://nexus.neetgames.com/repository/maven-public/</url>
         </repository>
+        <repository>
+            <id>opencollab</id>
+            <url>https://repo.opencollab.dev/main/</url>
+        </repository>
     </repositories>
 
     <dependencies>
+        <dependency>
+            <groupId>org.geysermc.geyser</groupId>
+            <artifactId>api</artifactId>
+            <version>${geyser.version}</version>
+            <scope>provided</scope>
+        </dependency>
         <dependency>
             <groupId>io.papermc.paper</groupId>
             <artifactId>paper-api</artifactId>
@@ -65,7 +76,7 @@
                 <version>3.1.0</version>
                 <executions>
                     <execution>
-                        <id>bundle-java-resource-pack</id>
+                        <id>bundle-resource-packs</id>
                         <phase>prepare-package</phase>
                         <goals>
                             <goal>run</goal>
@@ -79,6 +90,13 @@
                                 <mkdir dir="${project.build.outputDirectory}/java"/>
                                 <copy file="${project.build.directory}/custom-mcmmo-anvils-resource-pack.zip"
                                       todir="${project.build.outputDirectory}/java" overwrite="true"/>
+                                <delete file="${project.build.directory}/custom-mcmmo-anvils-bedrock.mcpack"/>
+                                <zip basedir="${project.basedir}/bedrock-pack"
+                                     destfile="${project.build.directory}/custom-mcmmo-anvils-bedrock.mcpack"
+                                     modificationtime="2000-01-01T00:00:00Z"/>
+                                <mkdir dir="${project.build.outputDirectory}/bedrock"/>
+                                <copy file="${project.build.directory}/custom-mcmmo-anvils-bedrock.mcpack"
+                                      todir="${project.build.outputDirectory}/bedrock" overwrite="true"/>
                             </target>
                         </configuration>
                     </execution>

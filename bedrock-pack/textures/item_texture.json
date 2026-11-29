@@ -1,0 +1,12 @@
+{
+  "resource_pack_name": "custom_mcmmo_anvils",
+  "texture_name": "atlas.items",
+  "texture_data": {
+    "custommcmmoanvils:repair_anvil": {
+      "textures": "textures/custommcmmoanvils/repair_anvil_icon"
+    },
+    "custommcmmoanvils:salvage_anvil": {
+      "textures": "textures/custommcmmoanvils/salvage_anvil_icon"
+    }
+  }
+}

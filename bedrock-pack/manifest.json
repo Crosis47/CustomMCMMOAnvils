@@ -1,0 +1,29 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Custom mcMMO Anvils",
+    "description": "Iron Repair and gold Salvage anvils for Bedrock Edition",
+    "uuid": "9c91ad47-88ba-4e25-98ed-da309445c544",
+    "version": [
+      1,
+      0,
+      1
+    ],
+    "min_engine_version": [
+      1,
+      21,
+      0
+    ]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "e709d075-077d-4136-9306-9e9473e9ef44",
+      "version": [
+        1,
+        0,
+        1
+      ]
+    }
+  ]
+}

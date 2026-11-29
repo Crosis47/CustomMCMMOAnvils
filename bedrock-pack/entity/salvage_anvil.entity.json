@@ -1,0 +1,20 @@
+{
+  "format_version": "1.10.0",
+  "minecraft:client_entity": {
+    "description": {
+      "identifier": "custommcmmoanvils:salvage_anvil_station",
+      "materials": {
+        "default": "entity_alphatest"
+      },
+      "textures": {
+        "default": "textures/custommcmmoanvils/salvage_anvil"
+      },
+      "geometry": {
+        "default": "geometry.custommcmmoanvils.station"
+      },
+      "render_controllers": [
+        "controller.render.default"
+      ]
+    }
+  }
+}

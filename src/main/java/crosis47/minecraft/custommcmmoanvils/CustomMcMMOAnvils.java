@@ -2,7 +2,9 @@ package crosis47.minecraft.custommcmmoanvils;
 
 import com.gmail.nossr50.mcMMO;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -32,6 +34,7 @@ import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.server.ServerLoadEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
+import org.bukkit.event.world.EntitiesUnloadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
@@ -43,11 +46,13 @@ import org.joml.Vector3f;
 public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
     private static final String SUPPORTED_MCMMO = "2.3.002";
     private static final String PACK_HOST = "PaperMCPackHoster";
+    private static final String BEDROCK_PACK_FILE = "custom-mcmmo-anvils-bedrock.mcpack";
     private static final List<AnvilType> ANVIL_TYPES = List.of(AnvilType.values());
     private final EnumSet<AnvilType> registeredRecipes = EnumSet.noneOf(AnvilType.class);
     private AnvilIntegration anvilIntegration;
     private Path exportedJavaPack;
     private JavaAnvilPack javaPack;
+    private BedrockAnvilVisuals bedrockVisuals;
 
     @Override
     public void onEnable() {
@@ -91,6 +96,28 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
         } catch (IOException e) {
             getLogger().log(Level.WARNING, "Could not export the bundled Java resource pack.", e);
         }
+        configureBedrockPack();
+        reconcileLoadedChunks();
+    }
+
+    private void configureBedrockPack() {
+        var pack = getDataFolder().toPath().resolve("resource-packs").resolve(BEDROCK_PACK_FILE);
+        try (var bundled = getResource("bedrock/" + BEDROCK_PACK_FILE)) {
+            if (bundled == null) {
+                throw new IOException("Missing bundled Bedrock resource pack.");
+            }
+            Files.createDirectories(pack.getParent());
+            Files.copy(bundled, pack, StandardCopyOption.REPLACE_EXISTING);
+            var geyser = getServer().getPluginManager().getPlugin("Geyser-Spigot");
+            if (geyser != null && geyser.isEnabled()) {
+                bedrockVisuals = new BedrockAnvilVisuals(this, pack);
+            }
+        } catch (IOException | RuntimeException | LinkageError e) {
+            getLogger().log(Level.WARNING, "Could not set up the mcMMO anvil Bedrock pack.", e);
+        }
+    }
+
+    private void reconcileLoadedChunks() {
         for (var world : Bukkit.getWorlds()) {
             for (var chunk : world.getLoadedChunks()) {
                 if (chunk.isEntitiesLoaded()) {
@@ -102,6 +129,10 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onServerLoad(ServerLoadEvent event) {
+        if (bedrockVisuals != null) {
+            // Geyser builds its registries during server startup, after plugin enable.
+            getServer().getScheduler().runTask(this, this::reconcileLoadedChunks);
+        }
         if (exportedJavaPack != null && javaPack == null) {
             if (usesCentralPackHost()) {
                 getLogger().info(PACK_HOST + " is handling Java resource pack delivery.");
@@ -134,6 +165,9 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        if (bedrockVisuals != null) {
+            bedrockVisuals.close();
+        }
         if (javaPack != null) {
             javaPack.close();
         }
@@ -252,6 +286,17 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
         reconcileDisplays(event.getChunk(), event.getEntities());
     }
 
+    @EventHandler
+    public void onEntitiesUnload(EntitiesUnloadEvent event) {
+        if (bedrockVisuals != null) {
+            for (var entity : event.getEntities()) {
+                if (entity instanceof ItemDisplay) {
+                    bedrockVisuals.removeStation(entity.getUniqueId());
+                }
+            }
+        }
+    }
+
     private AnvilType placedAnvilType(Block block) {
         return block != null && block.getType() == Material.ANVIL ? placementType(block) : null;
     }
@@ -289,6 +334,9 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
         });
         block.getChunk().getPersistentDataContainer().set(placementKey, PersistentDataType.STRING,
                 display.getUniqueId().toString());
+        if (bedrockVisuals != null) {
+            bedrockVisuals.showStation(display.getUniqueId(), block, type);
+        }
     }
 
     private void reconcileDisplays(Chunk chunk, Collection<Entity> entities) {
@@ -306,7 +354,13 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
             var id = entity.getUniqueId().toString();
             if (block.getType() == Material.ANVIL && id.equals(data.get(placedKey(block, type), PersistentDataType.STRING))) {
                 seen.add(id);
+                if (bedrockVisuals != null) {
+                    bedrockVisuals.showStation(entity.getUniqueId(), block, type);
+                }
             } else {
+                if (bedrockVisuals != null) {
+                    bedrockVisuals.removeStation(entity.getUniqueId());
+                }
                 entity.remove();
             }
         }
@@ -345,7 +399,11 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
         var data = chunk.getPersistentDataContainer();
         var id = data.get(key, PersistentDataType.STRING);
         if (id != null) {
-            var entity = Bukkit.getEntity(UUID.fromString(id));
+            var displayId = UUID.fromString(id);
+            if (bedrockVisuals != null) {
+                bedrockVisuals.removeStation(displayId);
+            }
+            var entity = Bukkit.getEntity(displayId);
             if (entity instanceof ItemDisplay
                     && entity.getPersistentDataContainer().has(type.displayKey(), PersistentDataType.BYTE)) {
                 entity.remove();

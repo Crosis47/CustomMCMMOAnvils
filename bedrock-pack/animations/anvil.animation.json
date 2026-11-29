@@ -1,0 +1,41 @@
+{
+  "format_version": "1.8.0",
+  "animations": {
+    "animation.custommcmmoanvils.held_first_person": {
+      "loop": true,
+      "bones": {
+        "anvil": {
+          "position": [
+            10,
+            13,
+            13
+          ],
+          "rotation": [
+            -30,
+            -35,
+            60
+          ],
+          "scale": 0.9
+        }
+      }
+    },
+    "animation.custommcmmoanvils.held_third_person": {
+      "loop": true,
+      "bones": {
+        "anvil": {
+          "position": [
+            0,
+            19,
+            -4
+          ],
+          "rotation": [
+            -20,
+            -32.5,
+            0
+          ],
+          "scale": 0.32
+        }
+      }
+    }
+  }
+}

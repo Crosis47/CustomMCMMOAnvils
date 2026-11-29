@@ -1,0 +1,37 @@
+{
+  "format_version": "1.20.30",
+  "minecraft:attachable": {
+    "description": {
+      "identifier": "custommcmmoanvils:repair_anvil",
+      "item": {
+        "custommcmmoanvils:repair_anvil": "query.is_owner_identifier_any('minecraft:player')"
+      },
+      "materials": {
+        "default": "entity_alphatest"
+      },
+      "textures": {
+        "default": "textures/custommcmmoanvils/repair_anvil"
+      },
+      "geometry": {
+        "default": "geometry.custommcmmoanvils.held_anvil"
+      },
+      "render_controllers": [
+        "controller.render.default"
+      ],
+      "animations": {
+        "first_person": "animation.custommcmmoanvils.held_first_person",
+        "third_person": "animation.custommcmmoanvils.held_third_person"
+      },
+      "scripts": {
+        "animate": [
+          {
+            "first_person": "context.is_first_person"
+          },
+          {
+            "third_person": "!context.is_first_person"
+          }
+        ]
+      }
+    }
+  }
+}
