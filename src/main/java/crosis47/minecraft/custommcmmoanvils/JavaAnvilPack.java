@@ -26,11 +26,11 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerResourcePackStatusEvent;
 
 final class JavaAnvilPack implements Listener {
+    static final UUID PACK_ID = UUID.fromString("0e9a5115-9aa3-4ab9-8fd5-31c70568b477");
     private static final String PACK_NAME = "custom-mcmmo-anvils-resource-pack.zip";
     private static final String PACK_PATH = "/" + PACK_NAME;
     private static final String SETTINGS_FILE = "resource-packs.yml";
     private static final int DEFAULT_PORT = 31650;
-    private static final UUID PACK_ID = UUID.fromString("0e9a5115-9aa3-4ab9-8fd5-31c70568b477");
     private static final Component PROMPT = Component.text("Load the server resource pack?");
 
     private final CustomMcMMOAnvils plugin;

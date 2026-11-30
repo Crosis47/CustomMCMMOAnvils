@@ -1,8 +1,0 @@
-{
-  "parent": "custommcmmoanvils:block/template_placed_anvil",
-  "textures": {
-    "body": "custommcmmoanvils:block/gold_anvil",
-    "particle": "custommcmmoanvils:block/gold_anvil",
-    "top": "custommcmmoanvils:block/gold_anvil_top"
-  }
-}

@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "minecraft:block/chipped_anvil",
+      "y": 180
+    },
+    "facing=east": {
+      "model": "minecraft:block/chipped_anvil",
+      "y": 270
+    },
+    "facing=south": {
+      "model": "custommcmmoanvils:block/repair_anvil"
+    },
+    "facing=west": {
+      "model": "custommcmmoanvils:block/repair_anvil",
+      "y": 90
+    }
+  }
+}

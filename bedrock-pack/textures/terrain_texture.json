@@ -1,0 +1,18 @@
+{
+  "resource_pack_name": "custom_mcmmo_anvils",
+  "texture_name": "atlas.terrain",
+  "texture_data": {
+    "repair_anvil": {
+      "textures": "textures/blocks/repair_anvil"
+    },
+    "repair_anvil_top": {
+      "textures": "textures/blocks/repair_anvil_top"
+    },
+    "salvage_anvil": {
+      "textures": "textures/blocks/salvage_anvil"
+    },
+    "salvage_anvil_top": {
+      "textures": "textures/blocks/salvage_anvil_top"
+    }
+  }
+}
