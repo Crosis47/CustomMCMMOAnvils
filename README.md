@@ -9,9 +9,22 @@ Right-click again when mcMMO asks for confirmation.
 
 ## Local setup
 
+The verified server combination is Paper 26.3 build 222, mcMMO 2.3.002, and Geyser-Spigot 2.12.1 build 1325.
+
 1. Build the plugin with Java 25 and `mvn clean package`. Put the resulting JAR in the Paper server's `plugins` directory alongside mcMMO.
 2. In `plugins/mcMMO/config.yml`, set `Skills.Repair.Anvil_Material` to `STICK` and `Skills.Salvage.Anvil_Material` to `BLAZE_ROD`, then restart. These item-only materials turn off the original iron and gold block matches. With the old Salvage setting, the custom gold recipe and station remain disabled until the setting is updated.
 3. Make TCP port `31650` reachable from Java players if you use the built-in resource pack server.
+
+### Release verification
+
+Run `mvn "-Dmaven.repo.local=<absolute-path-to-empty-directory>" clean verify` to check resolution without the project cache configured in `.mvn/maven.config`. The build uses the following OpenCollab artifacts.
+
+| Artifact | Upstream snapshot directory | Exact version | JAR SHA-256 |
+| --- | --- | --- | --- |
+| `org.geysermc.geyser:api` | `2.12.1-SNAPSHOT` | `2.12.1-20261130.023115-44` | `f6bed4f84b12c666b0963d48ec369edcaa624fb16ccda0e96989d1b1d3e51ce4` |
+| `org.geysermc.event:events` | `1.1-SNAPSHOT` | `1.1-20230815.153219-4` | `2d3530f40e64a7590e6f3129eb1edd2b4169793d397265c15d9709a248e60231` |
+
+When upgrading Geyser, confirm that OpenCollab serves the exact API and transitive events POMs and JARs from an empty Maven repository, then record the selected versions and hashes. Run `clean verify` and start Paper with mcMMO and that Geyser build. Confirm registration of both Bedrock items and their placed block mappings, then join from Java and Bedrock to check that each client receives its pack and displays both stations.
 
 ## Resource pack
 

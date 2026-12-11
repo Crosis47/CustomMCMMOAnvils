@@ -12,7 +12,8 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <paper.version>26.3.build.222-stable</paper.version>
         <mcmmo.version>2.3.002</mcmmo.version>
-        <geyser.version>2.12.1-SNAPSHOT</geyser.version>
+        <geyser.version>2.12.1-20261130.023115-44</geyser.version>
+        <geyser.events.version>1.1-20230815.153219-4</geyser.events.version>
     </properties>
 
     <repositories>
@@ -29,6 +30,16 @@
             <url>https://repo.opencollab.dev/main/</url>
         </repository>
     </repositories>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.geysermc.event</groupId>
+                <artifactId>events</artifactId>
+                <version>${geyser.events.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
         <dependency>

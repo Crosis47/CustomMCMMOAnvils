@@ -1,2 +1,3 @@
 /.mvn/repository/
+/logs/
 /target/
