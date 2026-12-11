@@ -86,6 +86,40 @@ final class JavaAnvilChunkSectionsTest {
     }
 
     @Test
+    void rewritesIndirectPaletteWithoutConvertingAnOrdinaryAnvilToAStation() {
+        var source = Unpooled.buffer();
+        try {
+            source.writeShort(3).writeShort(0).writeByte(4);
+            source.writeByte(3).writeByte(0).writeByte(10).writeByte(33);
+            source.writeLong(1L | 1L << 4 | 2L << 8);
+            for (int i = 1; i < 256; i++) source.writeLong(0);
+            source.writeByte(0).writeByte(7);
+
+            var rewritten = JavaAnvilChunkSections.rewrite(bytes(source), 4,
+                    Map.of(4, Map.of(0, AnvilType.REPAIR)), STATES);
+            var decoded = Unpooled.wrappedBuffer(rewritten);
+            try {
+                decoded.skipBytes(4);
+                assertEquals(4, decoded.readUnsignedByte());
+                assertEquals(4, decoded.readUnsignedByte());
+                assertEquals(22, decoded.readUnsignedByte());
+                assertEquals(10, decoded.readUnsignedByte());
+                assertEquals(31, decoded.readUnsignedByte());
+                assertEquals(0, decoded.readUnsignedByte());
+                assertEquals(0x210L | 0x3333333333333000L, decoded.readLong());
+                decoded.skipBytes(255 * Long.BYTES);
+                assertEquals(0, decoded.readUnsignedByte());
+                assertEquals(7, decoded.readUnsignedByte());
+                assertEquals(0, decoded.readableBytes());
+            } finally {
+                decoded.release();
+            }
+        } finally {
+            source.release();
+        }
+    }
+
+    @Test
     void rewritesDirectPaletteStatesByPosition() {
         var source = Unpooled.buffer();
         try {

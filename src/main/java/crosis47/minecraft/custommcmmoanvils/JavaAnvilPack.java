@@ -16,16 +16,12 @@ import java.util.UUID;
 import net.kyori.adventure.resource.ResourcePackInfo;
 import net.kyori.adventure.resource.ResourcePackRequest;
 import net.kyori.adventure.text.Component;
-import org.bukkit.Bukkit;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerResourcePackStatusEvent;
 
-final class JavaAnvilPack implements Listener {
+final class JavaAnvilPack implements AutoCloseable {
     static final UUID PACK_ID = UUID.fromString("0e9a5115-9aa3-4ab9-8fd5-31c70568b477");
     private static final String PACK_NAME = "custom-mcmmo-anvils-resource-pack.zip";
     private static final String PACK_PATH = "/" + PACK_NAME;
@@ -68,7 +64,7 @@ final class JavaAnvilPack implements Listener {
         return exported;
     }
 
-    static JavaAnvilPack install(CustomMcMMOAnvils plugin, Path exported) throws IOException {
+    static YamlConfiguration loadSettings(CustomMcMMOAnvils plugin) throws IOException {
         var settings = plugin.getDataFolder().toPath().resolve(SETTINGS_FILE);
         if (!Files.exists(settings)) {
             plugin.saveResource(SETTINGS_FILE, false);
@@ -79,9 +75,21 @@ final class JavaAnvilPack implements Listener {
         } catch (InvalidConfigurationException e) {
             throw new IOException("Invalid " + SETTINGS_FILE, e);
         }
+        return config;
+    }
+
+    static JavaAnvilPack install(CustomMcMMOAnvils plugin, Path exported, YamlConfiguration config) throws IOException {
+        if (config.isSet("java") && !config.isConfigurationSection("java")) {
+            throw new IllegalArgumentException("java must be a section in " + SETTINGS_FILE + ".");
+        }
+        requireType(config, "java.enabled", Boolean.class);
         if (!config.getBoolean("java.enabled", true)) {
             return null;
         }
+        requireType(config, "java.url", String.class);
+        requireType(config, "java.required", Boolean.class);
+        requireType(config, "java.port", Integer.class);
+        requireType(config, "java.bind-address", String.class);
 
         var override = config.getString("java.url", "").strip();
         URI url = override.isEmpty() ? null : URI.create(override);
@@ -97,18 +105,8 @@ final class JavaAnvilPack implements Listener {
             return null;
         }
 
-        var pluginsDirectory = Bukkit.getPluginsFolder().toPath().toAbsolutePath();
-        var sources = config.getStringList("java.additional-packs").stream()
-                .map(path -> pluginsDirectory.resolve(path).normalize())
-                .toList();
-        var hosted = sources.isEmpty() ? exported : JavaPackMerge.build(exported, sources);
-        if (!sources.isEmpty()) {
-            plugin.getLogger().info("Combined the bundled Java pack and " + sources.size()
-                    + " additional pack(s) into " + hosted.getFileName() + ".");
-        }
-
         HttpServer http = null;
-        var pack = Files.readAllBytes(hosted);
+        var pack = Files.readAllBytes(exported);
         var hash = packHash(pack);
         if (port != 0) {
             var path = url == null ? PACK_PATH : url.getPath();
@@ -118,41 +116,52 @@ final class JavaAnvilPack implements Listener {
             var defaultAddress = url == null ? plugin.getServer().getIp() : "127.0.0.1";
             var address = config.getString("java.bind-address", defaultAddress).strip();
             var bind = address.isEmpty() ? new InetSocketAddress(port) : new InetSocketAddress(address, port);
-            http = HttpServer.create(bind, 0);
-            http.createContext(path, exchange -> serve(exchange, path, pack));
-            http.start();
+            http = HttpServer.create();
+            try {
+                http.createContext(path, exchange -> serve(exchange, path, pack));
+                http.bind(bind, 0);
+                http.start();
+            } catch (IOException | RuntimeException | LinkageError e) {
+                http.stop(0);
+                throw e;
+            }
+        }
+        return new JavaAnvilPack(plugin, url, port, config.getBoolean("java.required", true), hash, http);
+    }
+
+    private static void requireType(YamlConfiguration config, String key, Class<?> type) {
+        if (config.isSet(key) && !type.isInstance(config.get(key))) {
+            throw new IllegalArgumentException(key + " must be a " + type.getSimpleName() + " in " + SETTINGS_FILE + ".");
+        }
+    }
+
+    void logHosting() {
+        if (http != null) {
             plugin.getLogger().info("Serving the Java resource pack over HTTP on TCP port " + port + ".");
         }
-
-        var delivery = new JavaAnvilPack(plugin, url, port, config.getBoolean("java.required", true), hash, http);
-        plugin.getServer().getPluginManager().registerEvents(delivery, plugin);
-        return delivery;
     }
 
-    @EventHandler
-    public void onJoin(PlayerJoinEvent event) {
-        var player = event.getPlayer();
-        plugin.getServer().getScheduler().runTask(plugin, () -> {
-            if (!player.isOnline() || BedrockPlayerDetector.isBedrockPlayer(player)) {
-                return;
-            }
-            var url = urlFor(player);
-            if (url == null) {
-                if (!warnedMissingHost) {
-                    warnedMissingHost = true;
-                    plugin.getLogger().warning("Could not infer the Java pack hostname. Set java.url in " + SETTINGS_FILE + ".");
-                }
-                return;
-            }
-            var info = ResourcePackInfo.resourcePackInfo(PACK_ID, url, hash);
-            player.sendResourcePacks(ResourcePackRequest.resourcePackRequest()
-                    .packs(info).replace(false).required(required).prompt(PROMPT).build());
-        });
+    static void warnAboutLegacyPacks(CustomMcMMOAnvils plugin, YamlConfiguration config, boolean offeringPack) {
+        if (config.getStringList("java.additional-packs").stream().noneMatch(path -> !path.isBlank())) {
+            return;
+        }
+        var delivery = offeringPack
+                ? "This plugin is offering only " + PACK_NAME + ". Before admitting Java players, verify that the "
+                        + "offered URL serves the exact exported ZIP. If java.url is set, publish that ZIP there. "
+                : "This startup did not enable Java resource pack delivery. ";
+        plugin.getLogger().warning("Legacy java.additional-packs in " + SETTINGS_FILE + " is ignored. " + delivery
+                + "Offer any extra assets as separate stacked Java packs and verify that they load. "
+                + "Remove the legacy setting and restart after editing " + SETTINGS_FILE + ". See the README for migration steps.");
     }
 
-    @EventHandler
-    public void onPackStatus(PlayerResourcePackStatusEvent event) {
-        if (!required || !PACK_ID.equals(event.getID()) || BedrockPlayerDetector.isBedrockPlayer(event.getPlayer())) {
+    void offer(Player player, URI url) {
+        var info = ResourcePackInfo.resourcePackInfo(PACK_ID, url, hash);
+        player.sendResourcePacks(ResourcePackRequest.resourcePackRequest()
+                .packs(info).replace(false).required(required).prompt(PROMPT).build());
+    }
+
+    void onPackStatus(PlayerResourcePackStatusEvent event) {
+        if (!required) {
             return;
         }
         switch (event.getStatus()) {
@@ -162,22 +171,27 @@ final class JavaAnvilPack implements Listener {
         }
     }
 
-    private URI urlFor(Player player) {
+    URI urlFor(Player player) {
         if (configuredUrl != null) {
             return configuredUrl;
         }
         var host = player.getConnection().getVirtualHost();
-        if (host == null) {
-            return null;
+        if (host != null) {
+            try {
+                return new URI("http", null, host.getHostString(), port, PACK_PATH, null, null);
+            } catch (URISyntaxException ignored) {
+                // Fall through to the same guidance as a missing hostname.
+            }
         }
-        try {
-            return new URI("http", null, host.getHostString(), port, PACK_PATH, null, null);
-        } catch (URISyntaxException e) {
-            return null;
+        if (!warnedMissingHost) {
+            warnedMissingHost = true;
+            plugin.getLogger().warning("Could not infer the Java pack hostname. Set java.url in " + SETTINGS_FILE + ".");
         }
+        return null;
     }
 
-    void close() {
+    @Override
+    public void close() {
         if (http != null) {
             http.stop(0);
         }

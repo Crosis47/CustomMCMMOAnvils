@@ -6,7 +6,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -45,12 +44,18 @@ final class JavaAnvilPackets {
     private final Object fallingBlock = get(field(type("net.minecraft.world.entity.EntityTypes"), "FALLING_BLOCK"), null);
 
     private final PacketShape chunk = game("LevelChunkWithLight", int.class, int.class, chunkData, lightData);
+    private final Method chunkX = method(chunk.type(), "x");
+    private final Method chunkZ = method(chunk.type(), "z");
+    private final Method chunkPayload = method(chunk.type(), "chunkData");
+    private final Method chunkLighting = method(chunk.type(), "lightData");
     private final Field chunkBuffer = field(chunkData, "buffer");
     private final Field heightmaps = field(chunkData, "heightmaps");
     private final Field chunkEntities = field(chunkData, "blockEntitiesData");
     private final Constructor<?> newChunkData = constructor(chunkData, Map.class, byte[].class, List.class);
 
     private final PacketShape update = game("BlockUpdate", pos, state);
+    private final Method updatePosition = method(update.type(), "getPos");
+    private final Method updateState = method(update.type(), "getBlockState");
     private final PacketShape multi = game("SectionBlocksUpdate", section, shortSet, state.arrayType());
     private final Field multiPosition = field(multi.type(), "sectionPos");
     private final Field multiPositions = field(multi.type(), "positions");
@@ -59,9 +64,21 @@ final class JavaAnvilPackets {
             constructor(type("it.unimi.dsi.fastutil.shorts.ShortLinkedOpenHashSet"), short[].class);
     private final PacketShape bundle = game("Bundle", Iterable.class);
     private final PacketShape levelEvent = game("LevelEvent", int.class, pos, int.class, boolean.class);
+    private final Method eventType = method(levelEvent.type(), "getType");
+    private final Method eventPosition = method(levelEvent.type(), "getPos");
+    private final Method eventData = method(levelEvent.type(), "getData");
+    private final Method eventGlobal = method(levelEvent.type(), "isGlobalEvent");
     private final PacketShape addEntity = game("AddEntity", int.class, UUID.class, double.class, double.class,
             double.class, float.class, float.class, entityType, int.class, vec, double.class);
+    private final Method entityKind = method(addEntity.type(), "getType");
+    private final Method entityData = method(addEntity.type(), "getData");
+    private final Method[] entityValues = accessors(addEntity.type(), "getId", "getUUID", "getX", "getY", "getZ",
+            "getXRot", "getYRot", "getType", "getData", "getMovement", "getYHeadRot");
     private final PacketShape particles = gameRecord("LevelParticles");
+    private final Method particleOption = method(particles.type(), "particle");
+    private final Method[] particleAxes = axes(particles.type(), "x", "y", "z");
+    private final Method[] particleValues = accessors(particles.type(), "particle", "overrideLimiter", "alwaysShow",
+            "x", "y", "z", "xDist", "yDist", "zDist", "xMaxSpeed", "yMaxSpeed", "zMaxSpeed", "count", "randomizationType");
     private final Constructor<?> newBlockParticles = constructor(blockParticleOption, particleType, state);
     private final Method particleState = method(blockParticleOption, "getState");
     private final Method particleKind = method(blockParticleOption, "getType");
@@ -89,8 +106,8 @@ final class JavaAnvilPackets {
         var kind = packet.getClass();
         if (kind == chunk.type()) return chunk(packet, world, custom);
         if (kind == update.type()) {
-            var position = update.value(packet, "getPos");
-            var original = update.value(packet, "getBlockState");
+            var position = call(updatePosition, packet);
+            var original = call(updateState, packet);
             int from = id(original);
             int to = states.render(from, station(world, custom && states.isUndamaged(from), position));
             return from == to ? packet : update.newPacket(position, call(stateById, null, to));
@@ -113,21 +130,20 @@ final class JavaAnvilPackets {
             return changed == null ? packet : bundle.newPacket(changed);
         }
         if (kind == levelEvent.type()) {
-            int event = levelEvent.number(packet, "getType");
+            int event = (int) call(eventType, packet);
             // These vanilla level events carry a block state ID in the data field.
             if (event == 2001 || event == 2008 || event == 2014) {
-                var position = levelEvent.value(packet, "getPos");
-                int from = levelEvent.number(packet, "getData");
+                var position = call(eventPosition, packet);
+                int from = (int) call(eventData, packet);
                 int to = states.render(from, station(world, custom && states.isUndamaged(from), position));
-                if (from != to) return levelEvent.newPacket(event, position, to, levelEvent.value(packet, "isGlobalEvent"));
+                if (from != to) return levelEvent.newPacket(event, position, to, call(eventGlobal, packet));
             }
         }
-        if (kind == addEntity.type() && addEntity.value(packet, "getType") == fallingBlock) {
-            int from = addEntity.number(packet, "getData");
+        if (kind == addEntity.type() && call(entityKind, packet) == fallingBlock) {
+            int from = (int) call(entityData, packet);
             int to = states.ordinary(from);
             if (from != to) {
-                var args = addEntity.values(packet, "getId", "getUUID", "getX", "getY", "getZ", "getXRot",
-                        "getYRot", "getType", "getData", "getMovement", "getYHeadRot");
+                var args = values(packet, entityValues);
                 args[8] = to;
                 args[10] = ((Number) args[10]).doubleValue();
                 return addEntity.newPacket(args);
@@ -138,15 +154,15 @@ final class JavaAnvilPackets {
     }
 
     private Object chunk(Object packet, JavaAnvilVisuals.WorldIndex world, boolean custom) {
-        var data = chunk.value(packet, "chunkData");
+        var data = call(chunkPayload, packet);
         byte[] from = (byte[]) get(chunkBuffer, data);
-        int x = chunk.number(packet, "x");
-        int z = chunk.number(packet, "z");
+        int x = (int) call(chunkX, packet);
+        int z = (int) call(chunkZ, packet);
         var placed = custom ? world.chunk(x, z) : Map.<Integer, Map<Integer, AnvilType>>of();
         var to = JavaAnvilChunkSections.rewrite(from, world.firstSection(), placed, states);
         if (from == to) return packet;
         var replacement = create(newChunkData, get(heightmaps, data), to, get(chunkEntities, data));
-        return chunk.newPacket(x, z, replacement, chunk.value(packet, "lightData"));
+        return chunk.newPacket(x, z, replacement, call(chunkLighting, packet));
     }
 
     private Object section(Object packet, JavaAnvilVisuals.WorldIndex world, boolean custom) {
@@ -173,16 +189,15 @@ final class JavaAnvilPackets {
     }
 
     private Object particles(Object packet, JavaAnvilVisuals.WorldIndex world, boolean custom) {
-        var particle = particles.value(packet, "particle");
+        var particle = call(particleOption, packet);
         if (!blockParticleOption.isInstance(particle)) return packet;
         int from = id(call(particleState, particle));
-        int x = (int) Math.floor((double) particles.value(packet, "x"));
-        int y = (int) Math.floor((double) particles.value(packet, "y"));
-        int z = (int) Math.floor((double) particles.value(packet, "z"));
+        int x = (int) Math.floor((double) call(particleAxes[0], packet));
+        int y = (int) Math.floor((double) call(particleAxes[1], packet));
+        int z = (int) Math.floor((double) call(particleAxes[2], packet));
         int to = states.render(from, custom && states.isUndamaged(from) ? world.station(x, y, z) : null);
         if (from == to) return packet;
-        var args = particles.values(packet, "particle", "overrideLimiter", "alwaysShow", "x", "y", "z", "xDist", "yDist",
-                "zDist", "xMaxSpeed", "yMaxSpeed", "zMaxSpeed", "count", "randomizationType");
+        var args = values(packet, particleValues);
         args[0] = create(newBlockParticles, call(particleKind, particle), call(stateById, null, to));
         return particles.newPacket(args);
     }
@@ -226,37 +241,17 @@ final class JavaAnvilPackets {
         return new PacketShape(packet, constructor(packet, types));
     }
 
-    private static final class PacketShape {
-        private final Class<?> type;
-        private final Constructor<?> constructor;
-        private final Map<String, Method> accessors = new HashMap<>();
+    private static Method[] accessors(Class<?> owner, String... names) {
+        return Arrays.stream(names).map(name -> method(owner, name)).toArray(Method[]::new);
+    }
 
-        PacketShape(Class<?> type, Constructor<?> constructor) {
-            this.type = type;
-            this.constructor = constructor;
-            for (var method : type.getMethods()) {
-                if (method.getParameterCount() == 0) accessors.put(method.getName(), method);
-            }
-        }
+    private static Object[] values(Object packet, Method[] accessors) {
+        var result = new Object[accessors.length];
+        for (int i = 0; i < accessors.length; i++) result[i] = call(accessors[i], packet);
+        return result;
+    }
 
-        Class<?> type() {
-            return type;
-        }
-
-        Object value(Object packet, String method) {
-            return call(accessors.get(method), packet);
-        }
-
-        int number(Object packet, String method) {
-            return (int) value(packet, method);
-        }
-
-        Object[] values(Object packet, String... methods) {
-            var result = new Object[methods.length];
-            for (int i = 0; i < methods.length; i++) result[i] = value(packet, methods[i]);
-            return result;
-        }
-
+    private record PacketShape(Class<?> type, Constructor<?> constructor) {
         Object newPacket(Object... values) {
             return create(constructor, values);
         }

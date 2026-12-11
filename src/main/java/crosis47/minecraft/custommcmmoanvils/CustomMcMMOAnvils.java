@@ -1,12 +1,12 @@
 package crosis47.minecraft.custommcmmoanvils;
 
+import com.destroystokyo.paper.event.block.BlockDestroyEvent;
 import com.destroystokyo.paper.event.server.ServerTickEndEvent;
 import com.gmail.nossr50.mcMMO;
 import io.papermc.paper.event.packet.PlayerChunkLoadEvent;
 import io.papermc.paper.event.player.PlayerPickBlockEvent;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Collection;
 import java.util.EnumSet;
@@ -14,8 +14,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.logging.Level;
 import net.kyori.adventure.text.Component;
@@ -27,16 +29,20 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockSupport;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.FallingBlock;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Player;
+import org.bukkit.event.Cancellable;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockDropItemEvent;
+import org.bukkit.event.block.BlockPhysicsEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
@@ -44,8 +50,11 @@ import org.bukkit.event.server.ServerLoadEvent;
 import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
+import org.bukkit.event.world.WorldInitEvent;
+import org.bukkit.event.world.WorldUnloadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -55,10 +64,13 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
     private static final List<AnvilType> ANVIL_TYPES = List.of(AnvilType.values());
     private final EnumSet<AnvilType> registeredRecipes = EnumSet.noneOf(AnvilType.class);
     private final Set<Block> pendingBedrockUpdates = new HashSet<>();
+    private final Map<NamespacedKey, JavaAnvilVisuals.WorldIndex> stationViews = new ConcurrentHashMap<>();
+    private final Map<Block, PendingPlacement> pendingPlacements = new HashMap<>();
+    private final Map<Block, PendingBreak> pendingBreaks = new HashMap<>();
     private AnvilIntegration anvilIntegration;
-    private Path exportedJavaPack;
     private JavaAnvilPack javaPack;
     private JavaAnvilVisuals javaVisuals;
+    private boolean attemptedJavaStartup;
     private BedrockAnvilVisuals bedrockVisuals;
 
     @Override
@@ -98,17 +110,9 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
             registeredRecipes.add(type);
         }
         getServer().getPluginManager().registerEvents(this, this);
-        try {
-            var packets = new JavaAnvilPackets();
-            exportedJavaPack = JavaAnvilPack.export(this);
-            javaVisuals = new JavaAnvilVisuals(this, packets);
-        } catch (IOException | RuntimeException | LinkageError e) {
-            getLogger().log(Level.SEVERE, "Could not initialize native Java anvil rendering.", e);
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
         configureBedrockPack();
         for (var world : Bukkit.getWorlds()) {
+            stationViews.put(world.getKey(), new JavaAnvilVisuals.WorldIndex(world.getMinHeight() >> 4));
             for (var chunk : world.getLoadedChunks()) {
                 indexStations(chunk);
                 if (chunk.isEntitiesLoaded()) {
@@ -137,17 +141,51 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onServerLoad(ServerLoadEvent event) {
-        if (exportedJavaPack != null && javaPack == null) {
-            try {
-                javaPack = JavaAnvilPack.install(this, exportedJavaPack);
-            } catch (IOException | IllegalArgumentException e) {
-                getLogger().log(Level.WARNING, "Could not set up Java resource pack delivery.", e);
+        if (attemptedJavaStartup) {
+            return;
+        }
+        attemptedJavaStartup = true;
+        JavaAnvilPack delivery = null;
+        JavaAnvilVisuals visuals = null;
+        YamlConfiguration settings = null;
+        try {
+            var exported = JavaAnvilPack.export(this);
+            settings = JavaAnvilPack.loadSettings(this);
+            delivery = JavaAnvilPack.install(this, exported, settings);
+            if (delivery == null) {
+                return;
             }
+            visuals = new JavaAnvilVisuals(this, new JavaAnvilPackets(), delivery, stationViews);
+            getServer().getPluginManager().registerEvents(visuals, this);
+            delivery.logHosting();
+            javaVisuals = visuals;
+            javaPack = delivery;
+        } catch (IOException | RuntimeException | LinkageError e) {
+            getLogger().log(Level.WARNING, "Java anvil pack delivery and terrain rendering are unavailable. "
+                    + "Java players will see vanilla anvil models.", e);
+        } finally {
+            if (javaPack == null) {
+                try {
+                    if (visuals != null) visuals.close();
+                } finally {
+                    if (delivery != null) delivery.close();
+                }
+            }
+            if (settings != null) JavaAnvilPack.warnAboutLegacyPacks(this, settings, javaPack != null);
         }
     }
 
     @Override
     public void onDisable() {
+        if (javaVisuals != null) {
+            javaVisuals.close();
+            javaVisuals = null;
+        }
+        if (javaPack != null) {
+            javaPack.close();
+            javaPack = null;
+        }
+        attemptedJavaStartup = false;
         if (bedrockVisuals != null) {
             for (var player : getServer().getOnlinePlayers()) {
                 if (bedrockVisuals.canRender(player)) {
@@ -161,25 +199,24 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
             }
             bedrockVisuals.close();
         }
-        if (javaVisuals != null) {
-            javaVisuals.close();
-        }
-        if (javaPack != null) {
-            javaPack.close();
-        }
         for (var type : registeredRecipes) {
             getServer().removeRecipe(type.itemKey());
         }
         registeredRecipes.clear();
+        stationViews.clear();
+        pendingPlacements.clear();
+        pendingBreaks.clear();
+        pendingBedrockUpdates.clear();
     }
 
     private AnvilType anvilItemType(ItemStack item) {
-        if (item.getType() == Material.ANVIL) {
-            var data = item.getItemMeta().getPersistentDataContainer();
-            for (var type : ANVIL_TYPES) {
-                if (data.has(type.itemKey(), PersistentDataType.BYTE)) {
-                    return type;
-                }
+        if (item == null || item.isEmpty() || item.getType() != Material.ANVIL) {
+            return null;
+        }
+        var data = item.getPersistentDataContainer();
+        for (var type : ANVIL_TYPES) {
+            if (data.has(type.itemKey(), PersistentDataType.BYTE)) {
+                return type;
             }
         }
         return null;
@@ -201,9 +238,26 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
             return;
         }
         var block = event.getBlockPlaced();
+        var type = anvilItemType(event.getItemInHand());
+        if (type == null && indexedType(block) == null) {
+            return;
+        }
+        var placement = new PendingPlacement(event, type, block.getBlockData());
+        pendingPlacements.put(block, placement);
+        // On Paper, the placement's physics normally arrives after the event is accepted.
+        // Check on the next tick too for placements that did not send that notification.
+        Bukkit.getScheduler().runTask(this, () -> completePlacement(block, placement));
+    }
+
+    private void completePlacement(Block block, PendingPlacement placement) {
+        if (!pendingPlacements.remove(block, placement) || placement.event().isCancelled()
+                || !placement.event().canBuild() || !isLoaded(block)
+                || !block.getBlockData().equals(placement.data())) {
+            return;
+        }
         var chunk = block.getChunk();
         var data = chunk.getPersistentDataContainer();
-        var type = anvilItemType(event.getItemInHand());
+        var type = placement.type();
         boolean indexChanged = false;
         for (var candidate : ANVIL_TYPES) {
             var key = placedKey(block, candidate);
@@ -218,10 +272,13 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
             indexChanged = true;
             if (bedrockVisuals != null) pendingBedrockUpdates.add(block);
             if (registeredRecipes.contains(type)) {
-                anvilIntegration.placed(type, event.getPlayer());
+                anvilIntegration.placed(type, placement.event().getPlayer());
             }
         }
-        if (indexChanged) indexStations(chunk);
+        if (indexChanged) {
+            indexStations(chunk);
+            if (javaVisuals != null) javaVisuals.refreshStation(block, chunk);
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -248,22 +305,24 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
         }
     }
 
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.LOWEST)
     public void onBreak(BlockBreakEvent event) {
         var block = event.getBlock();
+        var pending = pendingPlacements.get(block);
+        if (pending != null) completePlacement(block, pending);
         var type = placedAnvilType(block);
         if (type == null) {
             return;
         }
-        var key = placedKey(block, type);
-        var chunk = block.getChunk();
-        var placement = chunk.getPersistentDataContainer().get(key, PersistentDataType.STRING);
-        // Drops are processed after BlockBreakEvent. Keep the placement until they are tagged.
+        var placement = new PendingBreak(event, type);
+        pendingBreaks.put(block, placement);
+        // Physics can retire the chunk record before Paper calls the drop event.
+        // Keep the break's type separately and check its token for the deferred fallback.
+        var token = placementToken(block, type);
         Bukkit.getScheduler().runTask(this, () -> {
-            if (block.getType() != Material.ANVIL
-                    && placement.equals(chunk.getPersistentDataContainer().get(key, PersistentDataType.STRING))) {
-                chunk.getPersistentDataContainer().remove(key);
-                if (chunk.isLoaded()) indexStations(chunk);
+            pendingBreaks.remove(block, placement);
+            if (!event.isCancelled()) {
+                reconcileRemoval(block, type, token);
             }
         });
     }
@@ -274,20 +333,24 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
         if (event.getBlockState().getType() != Material.ANVIL) {
             return;
         }
-        var type = placementType(block);
-        if (type == null) {
+        var placement = pendingBreaks.get(block);
+        if (placement == null || placement.event().isCancelled()
+                || !placement.event().getPlayer().equals(event.getPlayer())) {
             return;
         }
         for (var drop : event.getItems()) {
-            if (drop.getItemStack().getType() == Material.ANVIL) {
-                drop.setItemStack(type.newItem());
+            var stack = drop.getItemStack();
+            if (!stack.isEmpty() && stack.getType() == Material.ANVIL) {
+                placement.type().decorate(stack);
+                drop.setItemStack(stack);
             }
         }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPickAnvil(PlayerPickBlockEvent event) {
-        var mode = event.getPlayer().getGameMode();
+        var player = event.getPlayer();
+        var mode = player.getGameMode();
         if (mode != GameMode.CREATIVE && mode != GameMode.SURVIVAL) {
             return;
         }
@@ -296,19 +359,12 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
             return;
         }
 
-        var inventory = event.getPlayer().getInventory();
-        var item = type.newItem();
-        var contents = inventory.getStorageContents();
-        int empty = -1;
-        for (int slot = 0; slot < contents.length; slot++) {
-            var stack = contents[slot];
-            if (stack == null || stack.getType().isAir()) {
-                if (empty == -1) empty = slot;
-            } else if (item.isSimilar(stack)) {
-                if (slot < 9) event.setTargetSlot(slot);
-                event.setSourceSlot(slot);
-                return;
-            }
+        var inventory = player.getInventory();
+        int owned = findAnvilSlot(inventory.getStorageContents(), type);
+        if (owned != -1) {
+            if (owned < 9) event.setTargetSlot(owned);
+            event.setSourceSlot(owned);
+            return;
         }
 
         if (mode == GameMode.SURVIVAL) {
@@ -317,23 +373,93 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
             return;
         }
 
-        // Paper exposes slot redirection, and the event's picked item is a copy.
-        // Put the custom item in the target so Paper selects and syncs that slot normally.
-        int target = event.getTargetSlot();
-        if (empty >= 0 && empty < 9) {
-            target = empty;
-        } else if (empty >= 0 && contents[target] != null && !contents[target].getType().isAir()) {
-            inventory.setItem(empty, contents[target]);
+        // Paper grants the original vanilla stack for source -1. Keep its slot action
+        // on the current slot, then wait for all listeners before granting the station.
+        int firstEmpty = inventory.firstEmpty();
+        int target = firstEmpty >= 0 && firstEmpty < 9 ? firstEmpty : event.getTargetSlot();
+        int held = inventory.getHeldItemSlot();
+        var stack = inventory.getItem(target);
+        var expected = stack == null ? null : stack.clone();
+        event.setSourceSlot(held);
+        event.setTargetSlot(held);
+        Bukkit.getScheduler().runTask(this, () -> {
+            var current = inventory.getItem(target);
+            if (event.isCancelled() || event.getSourceSlot() != held || event.getTargetSlot() != held
+                    || !player.isOnline() || player.isDead() || player.getGameMode() != GameMode.CREATIVE
+                    || !player.getWorld().equals(event.getBlock().getWorld())
+                    || inventory.getHeldItemSlot() != held || !Objects.equals(expected, current)
+                    || findAnvilSlot(inventory.getStorageContents(), type) != -1) {
+                return;
+            }
+
+            // Match Paper's add-and-pick behavior, including replacement when storage is full.
+            int empty = inventory.firstEmpty();
+            if (current != null && !current.isEmpty() && empty != -1) {
+                inventory.setItem(empty, current);
+            }
+            inventory.setItem(target, type.newItem());
+            inventory.setHeldItemSlot(target);
+        });
+    }
+
+    private int findAnvilSlot(ItemStack[] contents, AnvilType type) {
+        for (int slot = 0; slot < contents.length; slot++) {
+            if (anvilItemType(contents[slot]) == type) {
+                return slot;
+            }
         }
-        inventory.setItem(target, item);
-        event.setSourceSlot(target);
-        event.setTargetSlot(target);
+        return -1;
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void keepStationInPlace(EntityChangeBlockEvent event) {
         if (event.getEntity() instanceof FallingBlock && placedAnvilType(event.getBlock()) != null) {
             event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onEntityBlockChange(EntityChangeBlockEvent event) {
+        if (event.getTo() != Material.ANVIL) {
+            watchRemoval(event.getBlock(), event);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockDestroy(BlockDestroyEvent event) {
+        watchRemoval(event.getBlock(), event);
+    }
+
+    private void watchRemoval(Block block, Cancellable event) {
+        var type = indexedType(block);
+        if (type == null || !isLoaded(block)) return;
+        var token = placementToken(block, type);
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (!event.isCancelled()) reconcileRemoval(block, type, token);
+        });
+    }
+
+    private void reconcileRemoval(Block block, AnvilType type, String token) {
+        if (token != null && isLoaded(block) && block.getType() != Material.ANVIL
+                && token.equals(placementToken(block, type))) {
+            indexStations(block.getChunk());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPhysics(BlockPhysicsEvent event) {
+        // The source can already have changed even if a listener cancels neighbor physics.
+        // Some Bukkit writes report the source only on a neighbor's notification.
+        var source = event.getSourceBlock();
+        var pending = pendingPlacements.get(source);
+        if (pending != null) completePlacement(source, pending);
+        reconcileObservedBlock(source);
+        if (!event.getBlock().equals(source)) reconcileObservedBlock(event.getBlock());
+    }
+
+    private void reconcileObservedBlock(Block block) {
+        if (indexedType(block) != null && isLoaded(block) && block.getType() != Material.ANVIL) {
+            indexStations(block.getChunk());
         }
     }
 
@@ -349,7 +475,27 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onChunkUnload(ChunkUnloadEvent event) {
-        javaVisuals.forget(event.getChunk());
+        var index = stationViews.get(event.getWorld().getKey());
+        if (index != null) index.forget(event.getChunk());
+    }
+
+    @EventHandler
+    public void onWorldInit(WorldInitEvent event) {
+        var world = event.getWorld();
+        stationViews.put(world.getKey(), new JavaAnvilVisuals.WorldIndex(world.getMinHeight() >> 4));
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onWorldUnload(WorldUnloadEvent event) {
+        var world = event.getWorld();
+        var index = stationViews.get(world.getKey());
+        if (index != null) {
+            Bukkit.getScheduler().runTask(this, () -> {
+                if (!event.isCancelled() && Bukkit.getWorld(world.getUID()) != world) {
+                    stationViews.remove(world.getKey(), index);
+                }
+            });
+        }
     }
 
     @EventHandler
@@ -364,6 +510,7 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
     @EventHandler
     public void onTickEnd(ServerTickEndEvent event) {
         for (var block : pendingBedrockUpdates) {
+            if (!isLoaded(block)) continue;
             var type = placedAnvilType(block);
             if (type == null) {
                 continue;
@@ -386,6 +533,20 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
         return block != null && block.getType() == Material.ANVIL ? placementType(block) : null;
     }
 
+    private String placementToken(Block block, AnvilType type) {
+        return block.getChunk().getPersistentDataContainer().get(placedKey(block, type), PersistentDataType.STRING);
+    }
+
+    private AnvilType indexedType(Block block) {
+        var index = stationViews.get(block.getWorld().getKey());
+        return index == null ? null : index.station(block.getX(), block.getY(), block.getZ());
+    }
+
+    private boolean isLoaded(Block block) {
+        var world = block.getWorld();
+        return Bukkit.getWorld(world.getUID()) == world && world.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4);
+    }
+
     private AnvilType placementType(Block block) {
         var data = block.getChunk().getPersistentDataContainer();
         for (var type : ANVIL_TYPES) {
@@ -401,17 +562,21 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
     }
 
     private void indexStations(Chunk chunk) {
+        var world = chunk.getWorld();
+        var index = stationViews.computeIfAbsent(world.getKey(),
+                key -> new JavaAnvilVisuals.WorldIndex(world.getMinHeight() >> 4));
+        var data = chunk.getPersistentDataContainer();
         var sections = new HashMap<Integer, Map<Integer, AnvilType>>();
-        forStationRecords(chunk, (block, type) -> {
-            if (block.getType() == Material.ANVIL) {
+        forStationRecords(chunk, data, (block, type) -> {
+            if (block.getType() != Material.ANVIL) {
+                data.remove(placedKey(block, type));
+            } else {
                 sections.computeIfAbsent(block.getY() >> 4, key -> new HashMap<>())
                         .putIfAbsent(JavaAnvilChunkSections.index(block.getX(), block.getY(), block.getZ()), type);
-            } else {
-                chunk.getPersistentDataContainer().remove(placedKey(block, type));
             }
         });
         sections.replaceAll((section, entries) -> Map.copyOf(entries));
-        javaVisuals.replace(chunk, sections);
+        index.replace(chunk, sections);
     }
 
     private void removeLegacyDisplays(Collection<Entity> entities) {
@@ -424,15 +589,25 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
     }
 
     void forStations(Chunk chunk, BiConsumer<Block, AnvilType> action) {
-        forStationRecords(chunk, (block, type) -> {
-            if (block.getType() == Material.ANVIL) {
-                action.accept(block, type);
+        var index = stationViews.get(chunk.getWorld().getKey());
+        if (index == null || !chunk.isLoaded()) return;
+        boolean stale = false;
+        for (var section : index.chunk(chunk.getX(), chunk.getZ()).entrySet()) {
+            for (var entry : section.getValue().entrySet()) {
+                int cell = entry.getKey();
+                var block = chunk.getBlock(cell & 15, (section.getKey() << 4) + (cell >> 8), (cell >> 4) & 15);
+                if (block.getType() == Material.ANVIL) {
+                    action.accept(block, entry.getValue());
+                } else {
+                    stale = true;
+                }
             }
-        });
+        }
+        if (stale && chunk.isLoaded()) indexStations(chunk);
     }
 
-    private void forStationRecords(Chunk chunk, BiConsumer<Block, AnvilType> action) {
-        var data = chunk.getPersistentDataContainer();
+    private void forStationRecords(Chunk chunk, PersistentDataContainer data,
+                                   BiConsumer<Block, AnvilType> action) {
         var keys = data.getKeys();
         for (var type : ANVIL_TYPES) {
             var prefix = type.placedPrefix();
@@ -460,4 +635,8 @@ public final class CustomMcMMOAnvils extends JavaPlugin implements Listener {
             }
         }
     }
+
+    private record PendingPlacement(BlockPlaceEvent event, AnvilType type, BlockData data) {}
+
+    private record PendingBreak(BlockBreakEvent event, AnvilType type) {}
 }

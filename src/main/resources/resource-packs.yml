@@ -7,6 +7,3 @@ java:
   # Embedded HTTP defaults to 31650 without a URL and is off with a URL.
   # port: 31650
   # bind-address: '127.0.0.1'
-  # ZIP files or unpacked Java packs, relative to the server's plugins folder.
-  # A combined pack is rebuilt on startup after other plugins export their packs.
-  additional-packs: []

@@ -1,6 +1,7 @@
 package crosis47.minecraft.custommcmmoanvils;
 
 import com.gmail.nossr50.datatypes.skills.PrimarySkillType;
+import io.papermc.paper.datacomponent.DataComponentTypes;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -52,12 +53,16 @@ enum AnvilType {
 
     ItemStack newItem() {
         var item = ItemStack.of(Material.ANVIL);
-        item.editMeta(meta -> {
-            meta.itemName(Component.text(name));
-            meta.setItemModel(itemKey);
-            meta.getPersistentDataContainer().set(itemKey, PersistentDataType.BYTE, (byte) 1);
-        });
+        decorate(item);
         return item;
+    }
+
+    void decorate(ItemStack item) {
+        if (!item.isDataOverridden(DataComponentTypes.ITEM_NAME)) {
+            item.setData(DataComponentTypes.ITEM_NAME, Component.text(name));
+        }
+        item.setData(DataComponentTypes.ITEM_MODEL, itemKey);
+        item.editPersistentDataContainer(data -> data.set(itemKey, PersistentDataType.BYTE, (byte) 1));
     }
 
     ShapedRecipe recipe() {

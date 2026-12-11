@@ -4,64 +4,41 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
+import io.netty.util.ReferenceCountUtil;
+import java.net.URI;
+import java.nio.channels.ClosedChannelException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import org.bukkit.Chunk;
 import org.bukkit.NamespacedKey;
-import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerResourcePackStatusEvent;
-import org.bukkit.event.world.WorldInitEvent;
-import org.bukkit.event.world.WorldUnloadEvent;
 
 final class JavaAnvilVisuals implements Listener, AutoCloseable {
     private static final String HANDLER = "custommcmmoanvils_terrain";
     private final CustomMcMMOAnvils plugin;
     private final JavaAnvilPackets packets;
-    private final Map<NamespacedKey, WorldIndex> worlds = new ConcurrentHashMap<>();
+    private final JavaAnvilPack delivery;
+    private final Map<NamespacedKey, WorldIndex> worlds;
     private final Map<UUID, PlayerChannel> viewers = new HashMap<>();
 
-    JavaAnvilVisuals(CustomMcMMOAnvils plugin, JavaAnvilPackets packets) {
+    JavaAnvilVisuals(CustomMcMMOAnvils plugin, JavaAnvilPackets packets, JavaAnvilPack delivery,
+                     Map<NamespacedKey, WorldIndex> worlds) {
         this.plugin = plugin;
         this.packets = packets;
-        plugin.getServer().getWorlds().forEach(this::index);
-        plugin.getServer().getPluginManager().registerEvents(this, plugin);
-    }
-
-    @EventHandler
-    public void onWorldInit(WorldInitEvent event) {
-        index(event.getWorld());
-    }
-
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onWorldUnload(WorldUnloadEvent event) {
-        worlds.remove(event.getWorld().getKey());
-    }
-
-    private WorldIndex index(World world) {
-        return worlds.computeIfAbsent(world.getKey(), key -> new WorldIndex(world.getMinHeight() >> 4));
-    }
-
-    void replace(Chunk chunk, Map<Integer, Map<Integer, AnvilType>> stations) {
-        var index = index(chunk.getWorld());
-        if (stations.isEmpty()) {
-            index.chunks.remove(chunk.getChunkKey());
-        } else {
-            index.chunks.put(chunk.getChunkKey(), Map.copyOf(stations));
-        }
-    }
-
-    void forget(Chunk chunk) {
-        var index = worlds.get(chunk.getWorld().getKey());
-        if (index != null) index.chunks.remove(chunk.getChunkKey());
+        this.delivery = delivery;
+        this.worlds = worlds;
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -70,15 +47,38 @@ final class JavaAnvilVisuals implements Listener, AutoCloseable {
         if (BedrockPlayerDetector.isBedrockPlayer(player)) {
             return;
         }
+        PlayerChannel view = null;
         try {
+            var url = delivery.urlFor(player);
+            if (url == null) return;
             var channel = packets.channel(player);
-            var view = new PlayerChannel(channel, index(player.getWorld()), player.getUniqueId());
+            view = new PlayerChannel(channel, worlds.get(player.getWorld().getKey()), player.getUniqueId());
             channel.pipeline().addBefore("packet_handler", HANDLER, view);
             viewers.put(player.getUniqueId(), view);
-        } catch (RuntimeException e) {
-            plugin.getLogger().log(Level.SEVERE, "Could not install Java anvil rendering for " + player.getName(), e);
-            player.kick(net.kyori.adventure.text.Component.text("The server could not initialize custom anvil rendering."));
+            scheduleOffer(player, view, url);
+        } catch (RuntimeException | LinkageError e) {
+            viewers.remove(player.getUniqueId(), view);
+            detach(view);
+            plugin.getLogger().log(Level.WARNING, "Could not prepare the Java anvil pack for " + player.getName(), e);
         }
+    }
+
+    private void scheduleOffer(Player player, PlayerChannel view, URI url) {
+        plugin.getServer().getScheduler().runTask(plugin, () -> {
+            if (viewers.get(player.getUniqueId()) != view) return;
+            if (!player.isOnline() || !view.channel.isActive() || BedrockPlayerDetector.isBedrockPlayer(player)) {
+                detach(viewers.remove(player.getUniqueId()));
+                return;
+            }
+            view.packMayBeInUse = true;
+            try {
+                delivery.offer(player, url);
+            } catch (RuntimeException | LinkageError e) {
+                // The offer might already be queued. Keep the handler until the connection closes.
+                view.channel.close();
+                plugin.getLogger().log(Level.WARNING, "Could not offer the Java anvil pack to " + player.getName(), e);
+            }
+        });
     }
 
     @EventHandler
@@ -91,16 +91,21 @@ final class JavaAnvilVisuals implements Listener, AutoCloseable {
         if (!JavaAnvilPack.PACK_ID.equals(event.getID())) return;
         var player = event.getPlayer();
         var view = viewers.get(player.getUniqueId());
-        if (view == null) return;
+        if (view == null || !view.packMayBeInUse) return;
         boolean loaded;
         switch (event.getStatus()) {
             case SUCCESSFULLY_LOADED -> loaded = true;
-            case DECLINED, FAILED_DOWNLOAD, INVALID_URL, FAILED_RELOAD, DISCARDED -> loaded = false;
+            case DECLINED, FAILED_DOWNLOAD, INVALID_URL, FAILED_RELOAD, DISCARDED -> {
+                view.packMayBeInUse = false;
+                loaded = false;
+            }
             default -> { return; }
         }
-        if (view.custom == loaded) return;
-        view.custom = loaded;
-        refresh(player);
+        if (view.custom != loaded) {
+            view.custom = loaded;
+            refresh(player);
+        }
+        delivery.onPackStatus(event);
     }
 
     private void refresh(Player player) {
@@ -111,24 +116,33 @@ final class JavaAnvilVisuals implements Listener, AutoCloseable {
         }
     }
 
+    void refreshStation(Block block, Chunk chunk) {
+        for (var player : chunk.getPlayersSeeingChunk()) {
+            var viewer = viewers.get(player.getUniqueId());
+            if (viewer != null && viewer.custom) {
+                player.sendBlockChange(block.getLocation(), block.getBlockData());
+            }
+        }
+    }
+
     @Override
     public void close() {
-        for (var player : plugin.getServer().getOnlinePlayers()) {
-            var view = viewers.remove(player.getUniqueId());
-            if (view == null) continue;
-            if (view.custom) {
-                view.custom = false;
-                player.removeResourcePacks(JavaAnvilPack.PACK_ID);
-            }
-            refresh(player);
-            detach(view);
-        }
+        HandlerList.unregisterAll(this);
+        viewers.values().forEach(this::detach);
         viewers.clear();
     }
 
     private void detach(PlayerChannel viewer) {
-        if (viewer != null && viewer.channel.pipeline().context(viewer) != null) {
-            viewer.channel.pipeline().remove(viewer);
+        if (viewer == null) return;
+        if (viewer.packMayBeInUse) {
+            // Pack removal is asynchronous on the client. Keep remapping until disconnect.
+            viewer.channel.close();
+        } else {
+            try {
+                viewer.channel.pipeline().remove(viewer);
+            } catch (NoSuchElementException ignored) {
+                // The channel already removed this handler.
+            }
         }
     }
 
@@ -142,6 +156,18 @@ final class JavaAnvilVisuals implements Listener, AutoCloseable {
 
         int firstSection() {
             return firstSection;
+        }
+
+        void replace(Chunk chunk, Map<Integer, Map<Integer, AnvilType>> stations) {
+            if (stations.isEmpty()) {
+                forget(chunk);
+            } else {
+                chunks.put(chunk.getChunkKey(), Map.copyOf(stations));
+            }
+        }
+
+        void forget(Chunk chunk) {
+            chunks.remove(chunk.getChunkKey());
         }
 
         Map<Integer, Map<Integer, AnvilType>> chunk(int x, int z) {
@@ -159,6 +185,8 @@ final class JavaAnvilVisuals implements Listener, AutoCloseable {
         private final UUID playerId;
         private WorldIndex world;
         private volatile boolean custom;
+        private boolean packMayBeInUse;
+        private boolean failed;
 
         PlayerChannel(Channel channel, WorldIndex world, UUID playerId) {
             this.channel = channel;
@@ -168,6 +196,11 @@ final class JavaAnvilVisuals implements Listener, AutoCloseable {
 
         @Override
         public void write(ChannelHandlerContext context, Object packet, ChannelPromise promise) {
+            if (failed) {
+                ReferenceCountUtil.release(packet);
+                promise.tryFailure(new ClosedChannelException());
+                return;
+            }
             Object replacement;
             try {
                 var dimension = packets.newWorld(packet);
@@ -177,7 +210,9 @@ final class JavaAnvilVisuals implements Listener, AutoCloseable {
                     world = destination;
                 }
                 replacement = packets.rewrite(packet, world, custom);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | LinkageError e) {
+                failed = true;
+                ReferenceCountUtil.release(packet);
                 promise.tryFailure(e);
                 plugin.getLogger().log(Level.SEVERE, "Could not rewrite Java anvil packet for " + playerId, e);
                 context.close();

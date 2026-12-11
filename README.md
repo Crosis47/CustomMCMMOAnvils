@@ -21,20 +21,15 @@ The plugin exports the ZIP to `plugins/CustomMCMMOAnvils/resource-packs/custom-m
 To serve that ZIP from a different HTTP endpoint, publish it and set `java.url` in `plugins/CustomMCMMOAnvils/resource-packs.yml`. With an explicit URL, the embedded HTTP listener defaults to off.
 Set `java.required: false` to make the download optional. Set `java.enabled: false` to disable the Java pack offer and use vanilla models for placed anvils on Java.
 
-#### Include additional Java assets
+#### Upgrade from merged Java packs
 
-List additional ZIPs or unpacked Java packs in `plugins/CustomMCMMOAnvils/resource-packs.yml`. Paths are relative to the server's `plugins` folder.
+This plugin now offers only its standalone anvil pack. A populated `java.additional-packs` list in an existing `resource-packs.yml` is ignored and triggers a startup warning. The plugin leaves that file, the extra packs and any old `combined-java.zip` in place for inspection or rollback.
 
-```yaml
-java:
-  additional-packs:
-    - packs/extra-assets.zip
-```
+- **Built-in hosting.** Leave `java.url` blank and keep the embedded port reachable. After upgrading and restarting, the built-in endpoint serves the standalone anvil pack.
+- **External hosting.** After starting the upgraded server, publish the exact bytes of `plugins/CustomMCMMOAnvils/resource-packs/custom-mcmmo-anvils-resource-pack.zip` at `java.url`, replacing any previously hosted merged ZIP. Refresh any proxy or CDN cache for that URL. Before admitting players, download from the configured URL and compare its SHA-1 to the exported ZIP. An old merged copy has a different hash, and a failed required download can disconnect Java players.
+- **Extra assets.** Use a Java pack delivery plugin or proxy that supports stacking to send each extra ZIP as a separate pack with its own ID, URL and hash. Configure it to add to the existing stack so the anvil pack stays loaded. Check that the packs work together in a Java client, especially if they override the same assets.
 
-After plugins finish starting, Custom mcMMO Anvils combines its own Java pack with the listed sources and serves the result from its usual URL on TCP port `31650`.
-The merged export is `plugins/CustomMCMMOAnvils/resource-packs/combined-java.zip`. If you set `java.url`, publish that ZIP when the list is populated.
-The server rebuilds the ZIP and recalculates its hash on each startup. If two inputs contain different versions of the same asset, the server log names the conflicting path and pack.
-Packs using metadata overlays or filters can still be delivered separately through Java pack stacking.
+Remove `java.additional-packs` after migrating the extra packs. Restart after updating the plugin JAR or editing `resource-packs.yml`. If the upgraded server is already running, publishing the matching standalone ZIP at the same URL takes effect for subsequent downloads without another restart.
 
 ### Bedrock Edition through Geyser
 
@@ -58,3 +53,9 @@ Paper still owns the real blocks and the saved station registrations. The plugin
 Java packet rewriting covers full chunks, block and section updates, packet bundles, anvil block particles and falling anvils. The client receives ordinary anvil models until it acknowledges the pack. The Java rewrite skips Geyser and Floodgate sessions, which use the Bedrock custom-block mapping. Most chunk sections are skipped after inspecting their local palette. Sections with a direct registry palette are checked by block, and only changed packets are rebuilt.
 
 Java predicts placement locally before the server confirms it. An already chipped or damaged anvil can briefly show the corresponding custom texture in a reclaimed direction. A newly placed custom anvil can briefly show the undamaged vanilla texture. Opposite placements share the same texture orientation on reclaimed states.
+
+### Editing placed stations
+
+Remove a station before replacing it with an ordinary anvil. A player break or a vanilla `/setblock <x> <y> <z> air` gives the plugin a chance to see the removal. You can then place the ordinary anvil or use `/setblock` again. Rotating the existing anvil keeps its station type.
+
+An editor that swaps in another anvil without an observable non-anvil state can leave the station registration in place. The same applies to an identical-state write. If an ordinary anvil still acts as a station after such an edit, use `/setblock <x> <y> <z> air` at that position, then place the ordinary anvil. A chunk load also clears registrations where the block is still absent or has changed to another material.
